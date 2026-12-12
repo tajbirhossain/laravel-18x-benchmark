@@ -1,0 +1,37 @@
+#!/bin/bash
+# run-all [half|full] [apps...]
+#   full: Laravel's exact test per app: 20-minute ramp (1 -> 2,000 req/s) + 5-minute steady (50 req/s)  ~2 h
+#   half: same, but the ramp climbs to 2,000 req/s over 10 minutes instead of 20                         ~1 h 10 min
+# Apps run one after another: fpm octane go rust (or name the ones you want).
+# Needs bench.env next to this repo's README with VPS=, CS=, SSH=, GH= (see README; it's git-ignored).
+# Results: results/<app>-<profile>-<time>/result.txt for each run, plus results/run-all-<time>.txt
+set -u
+cd "$(dirname "$0")/.."
+[ -f bench.env ] || { echo "bench.env is missing (see README)"; exit 1; }
+set -a; . ./bench.env; set +a
+MODE=${1:-half}; shift || true
+APPS=${*:-fpm octane go rust}
+LOG=results/run-all-$(date +%Y%m%d-%H%M%S).txt; mkdir -p results
+
+# preflight: is the codespace up and can it reach the VPS?
+# A codespace that stopped and restarted loses /etc/hosts and gets a new IP: fix both.
+$SSH $VPS "bench go" >/dev/null
+VIP=${VPS#*@}
+CIP=$("$GH" codespace ssh -c "$CS" -- "grep -q bench-vps /etc/hosts || echo '$VIP bench-vps' | sudo tee -a /etc/hosts >/dev/null; curl -s --max-time 5 https://ifconfig.me" 2>/dev/null | tail -1)
+if [[ $CIP =~ ^[0-9.]+$ ]]; then
+  $SSH $VPS "ufw status | grep -q '$CIP .*bench-codespace' || { ufw status numbered | grep bench-codespace | grep -o '^\[ *[0-9]*' | tr -d '[ ' | sort -rn | xargs -r -n1 sh -c 'yes | ufw delete \$0' >/dev/null; ufw allow from $CIP to any port 8081:8084 proto tcp comment bench-codespace >/dev/null; echo 'load machine IP changed, firewall updated'; }"
+fi
+code=$("$GH" codespace ssh -c "$CS" -- "curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://bench-vps:8083/api/v1/chirps" 2>/dev/null)
+[ "$code" = 200 ] || { echo "The codespace can't reach the VPS (got '$code'). If the codespace restarted, its IP may have changed: see README, 'Load machine'."; exit 1; }
+
+echo "== run-all $MODE: $APPS  (started $(date +%T))" | tee $LOG
+for a in $APPS; do
+  if [ "$MODE" = full ]; then
+    bin/remote-run $a ramp 2>&1 | tee -a $LOG | grep -E "peak|whole run|highest|no qualifying|idle|saved"
+  else
+    QUICK_DUR=10m QUICK_END=2000 bin/remote-run $a quick 2>&1 | tee -a $LOG | grep -E "peak|whole run|highest|no qualifying|idle|saved"
+  fi
+  bin/remote-run $a steady 2>&1 | tee -a $LOG | grep -E "throughput|latency|whole run|highest|idle|saved"
+done
+$SSH $VPS "bench stop" >/dev/null
+echo "== done $(date +%T)  summary in $LOG" | tee -a $LOG

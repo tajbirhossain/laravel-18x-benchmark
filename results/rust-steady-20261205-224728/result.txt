@@ -1,0 +1,5 @@
+profile: steady
+successful throughput: 50.0 req/s  (busiest window starting at 10s)
+latency in that window: p50 38.6 ms, p95 43.1 ms, p99 44.8 ms
+whole run: 14996 ok, 0 HTTP failures, 0 failed checks, 0 dropped arrivals
+highest over the run: app memory 25.0 MB, app CPU 8% (of 1 vCPU), VPS-side MySQL + gzip edge CPU 8%

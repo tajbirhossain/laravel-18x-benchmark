@@ -1,0 +1,44 @@
+#!/bin/bash
+# k6run <fpm|octane|go|rust> <ramp|steady|soak|quick> <name>
+# Runs on the separate load machine (a 4-core GitHub Codespace in US East, ~35 ms from the VPS),
+# like Laravel's separate k6 generator. Uses Laravel's own k6/benchmark.js with the same k6 flags
+# as their run.sh. Only difference: plain HTTP to http://bench-vps:<port> instead of HTTPS.
+#   ramp   1 -> 2,000 req/s over 20 minutes (source of Laravel's 1,774 vs 97)
+#   steady 50 req/s for 5 minutes (source of Laravel's latency and memory numbers)
+#   soak   our addition: the steady load held for 30 minutes
+#   quick  a short ramp (QUICK_DUR, default 1m; QUICK_END, default 2,000 req/s), only to check the setup
+set -eu
+APP=${1:?app}; PROFILE=${2:?profile}; NAME=${3:?name}
+case $APP in fpm) PORT=8081;; octane) PORT=8082;; go) PORT=8083;; rust) PORT=8084;; *) echo "unknown app"; exit 2;; esac
+HERE=$(cd "$(dirname "$0")" && pwd)
+SRC=$HERE/benchmark.js   # Laravel's file, unchanged
+DIR=$HOME/results/$NAME; mkdir -p $DIR; cd $DIR
+
+case $PROFILE in
+  ramp|steady) cp $SRC benchmark.js ;;
+  soak|quick)
+    case $PROFILE in
+      soak)  P="soak: { startRps: 50, endRps: 50, duration: '30m' }," ;;
+      quick) P="quick: { startRps: 1, endRps: ${QUICK_END:-2000}, duration: '${QUICK_DUR:-1m}' }," ;;
+    esac
+    sed "s#  steady: { startRps: 50, endRps: 50, duration: '5m' },#&\n  $P#; s#profile !== 'ramp' \&\& profile !== 'steady'#& \&\& profile !== '$PROFILE'#" $SRC > benchmark.js
+    grep -q "$PROFILE: {" benchmark.js || { echo "could not add the $PROFILE profile"; exit 1; } ;;
+  *) echo "profile must be ramp, steady, soak or quick"; exit 2 ;;
+esac
+
+printf '{}\n' > k6-config.json
+k6 version > k6-version.txt
+ulimit -n 65536 2>/dev/null || true
+date -u +%Y-%m-%dT%H:%M:%S.%3NZ > start-utc.txt
+echo "\$ k6 run --env BASE_URL=http://bench-vps:$PORT --env PROFILE=$PROFILE benchmark.js   ($APP)"
+status=0
+env -i PATH="$PATH" HOME=/tmp TMPDIR=/tmp \
+  K6_WEB_DASHBOARD=true K6_WEB_DASHBOARD_PORT=-1 K6_WEB_DASHBOARD_PERIOD=1s K6_WEB_DASHBOARD_EXPORT="$DIR/report.html" \
+  k6 run --config k6-config.json --include-system-env-vars=false \
+  --quiet --no-color --log-output none --summary-mode full \
+  --summary-trend-stats 'avg,min,med,max,p(50),p(90),p(95),p(99),p(99.9)' \
+  --out "json=$DIR/samples.json.gz" \
+  --env "BASE_URL=http://bench-vps:$PORT" --env "PROFILE=$PROFILE" benchmark.js > summary.txt || status=$?
+date -u +%Y-%m-%dT%H:%M:%S.%3NZ > end-utc.txt
+echo "k6 exit $status, results in $DIR"
+exit $status

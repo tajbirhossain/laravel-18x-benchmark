@@ -1,0 +1,29 @@
+#!/bin/bash
+# remote-run <fpm|octane|go|rust> <ramp|steady|soak|quick>
+# Run from your PC (Git Bash). Starts the app on the VPS, samples its memory + CPU there,
+# runs Laravel's k6 script on the load machine (a GitHub Codespace), then analyzes it there.
+# Small result files land in ./results/<name>/; the big samples.json.gz stays in the codespace.
+#   VPS="root@your-vps-ip" CS="your-codespace-name" bin/remote-run rust quick
+# Optional: SSH="ssh -i ~/.ssh/yourkey"  GH="gh"
+set -eu
+APP=${1:?app}; PROFILE=${2:?profile}
+: "${VPS:?set VPS=root@<vps-ip>}" "${CS:?set CS=<codespace name>}"
+SSH=${SSH:-ssh}; GH=${GH:-gh}
+SCP=${SSH/ssh/scp}
+NAME=$APP-$PROFILE-$(date +%Y%m%d-%H%M%S)
+OUT=results/$NAME; mkdir -p $OUT
+
+$SSH $VPS "bench $APP && bench sample-start $NAME"
+status=0
+"$GH" codespace ssh -c $CS -- "QUICK_DUR=${QUICK_DUR:-1m} QUICK_END=${QUICK_END:-2000} ~/loadgen/k6run $APP $PROFILE $NAME" || status=$?
+$SSH $VPS "bench sample-stop" >/dev/null
+
+$SCP -q $VPS:/opt/bench/results/$NAME/resources.csv $VPS:/opt/bench/results/$NAME/idle.txt $OUT/
+"$GH" codespace cp -c $CS $OUT/resources.csv $OUT/idle.txt "remote:results/$NAME/"
+"$GH" codespace ssh -c $CS -- "~/loadgen/analyze-results $PROFILE ~/results/$NAME > ~/results/$NAME/result.txt; cat ~/results/$NAME/result.txt"
+for f in result.txt summary.txt start-utc.txt end-utc.txt k6-version.txt ${FILES:-report.html benchmark.js}; do
+  "$GH" codespace cp -c $CS "remote:results/$NAME/$f" $OUT/ 2>/dev/null || true
+done
+cat $OUT/idle.txt
+echo "saved: $OUT"
+exit $status

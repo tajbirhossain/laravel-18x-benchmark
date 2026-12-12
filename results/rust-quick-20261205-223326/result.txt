@@ -1,0 +1,5 @@
+profile: quick
+peak throughput: 1235.8 req/s  (window starting at 6m10s, zero HTTP failures)
+  in that window: 0 failed checks, 75 dropped arrivals
+whole run: 537556 ok, 32007 HTTP failures, 64014 failed checks, 30733 dropped arrivals
+highest over the run: app memory 70.3 MB, app CPU 83% (of 1 vCPU), VPS-side MySQL + gzip edge CPU 71%

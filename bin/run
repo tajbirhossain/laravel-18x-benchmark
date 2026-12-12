@@ -1,0 +1,60 @@
+#!/bin/bash
+# run <fpm|octane|go|rust> <ramp|steady|soak>
+#   ramp   Laravel's test: 1 -> 2,000 req/s over 20 minutes (source of their 1,774 vs 97)
+#   steady Laravel's test: 50 req/s for 5 minutes (source of their latency and 16 vs 134 MB memory)
+#   soak   our addition: Laravel's steady load (50 req/s, same request mix) held for 30 minutes
+#   quick  a 1-minute version of the ramp, only to check the setup works
+# Uses Laravel's own k6 script (k6/benchmark.js from laravel-framework-benchmarking-2026) with the
+# same k6 flags as their run.sh. Only differences: plain HTTP to the local gzip edge instead of HTTPS.
+# Results: /opt/bench/results/<app>-<profile>-<time>/ (summary.txt, report.html, samples.json.gz,
+#          resources.csv = app memory + CPU every second, result.txt = the numbers Laravel reports)
+set -eu
+APP=${1:?app}; PROFILE=${2:?ramp|steady|soak|quick}
+case $APP in fpm) PORT=8081;; octane) PORT=8082;; go) PORT=8083;; rust) PORT=8084;; *) echo "unknown app"; exit 2;; esac
+SCRIPT=/opt/lfb/k6/benchmark.js
+case $PROFILE in
+  ramp|steady) ;;
+  soak|quick)
+    # soak = 50 req/s for 30 min; quick = a 1-minute 1 -> 2,000 req/s ramp, only for checking the setup
+    case $PROFILE in soak) P="soak: { startRps: 50, endRps: 50, duration: '30m' },";; quick) P="quick: { startRps: 1, endRps: 2000, duration: '1m' },";; esac
+    SCRIPT=/opt/bench/$PROFILE.js
+    sed "s#  steady: { startRps: 50, endRps: 50, duration: '5m' },#&\n  $P#; s#profile !== 'ramp' \&\& profile !== 'steady'#profile !== 'ramp' \&\& profile !== 'steady' \&\& profile !== '$PROFILE'#" /opt/lfb/k6/benchmark.js > $SCRIPT
+    grep -q "$PROFILE: {" $SCRIPT || { echo "could not build $PROFILE script"; exit 1; } ;;
+  *) echo "profile must be ramp, steady, soak or quick"; exit 2 ;;
+esac
+
+bench $APP >/dev/null
+[ "$(bench status)" = "running: $APP" ] || { echo "$APP did not start"; exit 1; }
+DIR=/opt/bench/results/$APP-$PROFILE-$(date +%Y%m%d-%H%M%S); mkdir -p $DIR; cd $DIR
+cp $SCRIPT benchmark.js; printf '{}\n' > k6-config.json; k6 version > k6-version.txt
+cat /opt/lfb/.commit > target-commit.txt
+sleep 10; echo "idle_mem_mb=$(bench memnow)" > idle.txt
+
+# resource sampler: app memory (all processes) + CPU % of the app slice and the load slice, every second
+cpu() { awk '/usage_usec/ {print $2}' /sys/fs/cgroup/$1/cpu.stat; }
+( pa=$(cpu bench.slice); pl=$(cpu benchload.slice)
+  echo "time,app_mem_mb,app_cpu_pct,load_cpu_pct" > resources.csv
+  while sleep 1; do
+    a=$(cpu bench.slice); l=$(cpu benchload.slice)
+    echo "$(date -u +%H:%M:%S),$(bench memnow),$(( (a-pa)/10000 )),$(( (l-pl)/10000 ))" >> resources.csv
+    pa=$a; pl=$l
+  done ) & SAMPLER=$!
+trap 'kill $SAMPLER 2>/dev/null' EXIT
+
+echo "\$ k6 run ... --env BASE_URL=http://localhost:$PORT --env PROFILE=$PROFILE benchmark.js   ($APP)"
+ulimit -n 65536
+date -u +%Y-%m-%dT%H:%M:%S.%3NZ > start-utc.txt
+status=0
+systemd-run --scope -q --slice=benchload.slice env -i PATH="$PATH" HOME=/tmp TMPDIR=/tmp \
+  K6_WEB_DASHBOARD=true K6_WEB_DASHBOARD_PORT=-1 K6_WEB_DASHBOARD_PERIOD=1s K6_WEB_DASHBOARD_EXPORT="$DIR/report.html" \
+  k6 run --config k6-config.json --include-system-env-vars=false \
+  --no-color --log-output none --summary-mode full \
+  --summary-trend-stats 'avg,min,med,max,p(50),p(90),p(95),p(99),p(99.9)' \
+  --out "json=$DIR/samples.json.gz" \
+  --env "BASE_URL=http://localhost:$PORT" --env "PROFILE=$PROFILE" benchmark.js > summary.txt || status=$?
+date -u +%Y-%m-%dT%H:%M:%S.%3NZ > end-utc.txt
+kill $SAMPLER 2>/dev/null; trap - EXIT
+
+/opt/bench/analyze $PROFILE $DIR | tee result.txt
+echo "results: $DIR"
+exit $status

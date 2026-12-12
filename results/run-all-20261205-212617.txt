@@ -1,0 +1,90 @@
+== run-all half: fpm octane go rust  (started 21:26:56)
+fpm on :8081
+sampling into /opt/bench/results/fpm-quick-20261205-212656
+$ k6 run --env BASE_URL=http://bench-vps:8081 --env PROFILE=quick benchmark.js   (fpm)
+k6 exit 0, results in /home/codespace/results/fpm-quick-20261205-212656
+profile: quick
+peak throughput: 67.0 req/s  (window starting at 20s, zero HTTP failures)
+  in that window: 0 failed checks, 0 dropped arrivals
+whole run: 17857 ok, 150845 HTTP failures, 301690 failed checks, 431594 dropped arrivals
+highest over the run: app memory 192.6 MB, app CPU 115% (of 1 vCPU), VPS-side MySQL + gzip edge CPU 11%
+idle_mem_mb=125.0
+saved: results/fpm-quick-20261205-212656
+fpm on :8081
+sampling into /opt/bench/results/fpm-steady-20261205-214052
+$ k6 run --env BASE_URL=http://bench-vps:8081 --env PROFILE=steady benchmark.js   (fpm)
+k6 exit 0, results in /home/codespace/results/fpm-steady-20261205-214052
+profile: steady
+successful throughput: 50.2 req/s  (busiest window starting at 20s)
+latency in that window: p50 58.1 ms, p95 76.8 ms, p99 94.8 ms
+whole run: 14999 ok, 0 HTTP failures, 0 failed checks, 0 dropped arrivals
+highest over the run: app memory 190.8 MB, app CPU 90% (of 1 vCPU), VPS-side MySQL + gzip edge CPU 8%
+idle_mem_mb=124.9
+saved: results/fpm-steady-20261205-214052
+octane on :8082
+sampling into /opt/bench/results/octane-quick-20261205-214912
+$ k6 run --env BASE_URL=http://bench-vps:8082 --env PROFILE=quick benchmark.js   (octane)
+k6 exit 0, results in /home/codespace/results/octane-quick-20261205-214912
+profile: quick
+peak throughput: 81.8 req/s  (window starting at 30s, zero HTTP failures)
+  in that window: 0 failed checks, 102 dropped arrivals
+whole run: 45120 ok, 129177 HTTP failures, 258354 failed checks, 425999 dropped arrivals
+highest over the run: app memory 228.7 MB, app CPU 110% (of 1 vCPU), VPS-side MySQL + gzip edge CPU 10%
+idle_mem_mb=190.6
+saved: results/octane-quick-20261205-214912
+octane on :8082
+sampling into /opt/bench/results/octane-steady-20261205-220248
+$ k6 run --env BASE_URL=http://bench-vps:8082 --env PROFILE=steady benchmark.js   (octane)
+k6 exit 0, results in /home/codespace/results/octane-steady-20261205-220248
+profile: steady
+successful throughput: 50.1 req/s  (busiest window starting at 10s)
+latency in that window: p50 52.8 ms, p95 70.2 ms, p99 73.0 ms
+whole run: 14996 ok, 0 HTTP failures, 0 failed checks, 0 dropped arrivals
+highest over the run: app memory 197.8 MB, app CPU 78% (of 1 vCPU), VPS-side MySQL + gzip edge CPU 6%
+idle_mem_mb=190.1
+saved: results/octane-steady-20261205-220248
+go on :8083
+sampling into /opt/bench/results/go-quick-20261205-221107
+$ k6 run --env BASE_URL=http://bench-vps:8083 --env PROFILE=quick benchmark.js   (go)
+k6 exit 0, results in /home/codespace/results/go-quick-20261205-221107
+profile: quick
+peak throughput: 1242.6 req/s  (window starting at 6m10s, zero HTTP failures)
+  in that window: 0 failed checks, 55 dropped arrivals
+whole run: 553867 ok, 25720 HTTP failures, 51440 failed checks, 20709 dropped arrivals
+highest over the run: app memory 71.9 MB, app CPU 104% (of 1 vCPU), VPS-side MySQL + gzip edge CPU 88%
+idle_mem_mb=24.5
+saved: results/go-quick-20261205-221107
+go on :8083
+sampling into /opt/bench/results/go-steady-20261205-222504
+$ k6 run --env BASE_URL=http://bench-vps:8083 --env PROFILE=steady benchmark.js   (go)
+k6 exit 0, results in /home/codespace/results/go-steady-20261205-222504
+profile: steady
+successful throughput: 50.0 req/s  (busiest window starting at 10s)
+latency in that window: p50 39.5 ms, p95 44.7 ms, p99 47.7 ms
+whole run: 14996 ok, 0 HTTP failures, 0 failed checks, 0 dropped arrivals
+highest over the run: app memory 30.4 MB, app CPU 14% (of 1 vCPU), VPS-side MySQL + gzip edge CPU 11%
+idle_mem_mb=24.4
+saved: results/go-steady-20261205-222504
+rust on :8084
+sampling into /opt/bench/results/rust-quick-20261205-223326
+$ k6 run --env BASE_URL=http://bench-vps:8084 --env PROFILE=quick benchmark.js   (rust)
+k6 exit 0, results in /home/codespace/results/rust-quick-20261205-223326
+profile: quick
+peak throughput: 1235.8 req/s  (window starting at 6m10s, zero HTTP failures)
+  in that window: 0 failed checks, 75 dropped arrivals
+whole run: 537556 ok, 32007 HTTP failures, 64014 failed checks, 30733 dropped arrivals
+highest over the run: app memory 70.3 MB, app CPU 83% (of 1 vCPU), VPS-side MySQL + gzip edge CPU 71%
+idle_mem_mb=25.0
+saved: results/rust-quick-20261205-223326
+rust on :8084
+sampling into /opt/bench/results/rust-steady-20261205-224728
+$ k6 run --env BASE_URL=http://bench-vps:8084 --env PROFILE=steady benchmark.js   (rust)
+k6 exit 0, results in /home/codespace/results/rust-steady-20261205-224728
+profile: steady
+successful throughput: 50.0 req/s  (busiest window starting at 10s)
+latency in that window: p50 38.6 ms, p95 43.1 ms, p99 44.8 ms
+whole run: 14996 ok, 0 HTTP failures, 0 failed checks, 0 dropped arrivals
+highest over the run: app memory 25.0 MB, app CPU 8% (of 1 vCPU), VPS-side MySQL + gzip edge CPU 8%
+idle_mem_mb=24.3
+saved: results/rust-steady-20261205-224728
+== done 22:55:54  summary in results/run-all-20261205-212617.txt

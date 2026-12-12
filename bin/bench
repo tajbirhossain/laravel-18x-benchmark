@@ -1,0 +1,86 @@
+#!/bin/bash
+# bench <fpm|octane|go|rust|stop|status|mem [sec]|memnow>
+# Starts exactly ONE app at a time (stopping the others) inside bench.slice (1 vCPU,
+# the same size as Laravel's pro.m-1vcpu-4gb app instance), plus the gzip edge
+# in benchload.slice. Each app answers on http://localhost:808X through the edge.
+L=/opt/lfb; B=/opt/bench
+ENVS="-E HOME=/root -E XDG_CONFIG_HOME=/tmp -E XDG_DATA_HOME=/tmp"
+
+stop_all() {
+  systemctl stop bench-app bench-fpm-nginx 2>/dev/null
+  systemctl stop php8.5-fpm 2>/dev/null
+  systemctl reset-failed bench-app bench-fpm-nginx 2>/dev/null
+  sleep 1
+}
+
+edge() {
+  systemctl is-active -q bench-edge && return
+  systemctl reset-failed bench-edge 2>/dev/null
+  systemd-run -q --unit=bench-edge --slice=benchload.slice -p Type=forking -p PIDFile=$B/nginx/edge.pid nginx -c $B/nginx/edge.conf
+}
+
+# PIDs of every process that belongs to the app (FPM = its workers + its own nginx)
+pids() {
+  case $1 in
+    fpm) m=$(cat $B/nginx/fpm.pid 2>/dev/null); echo $(pgrep -d, "^php-fpm")${m:+,$m,$(pgrep -d, -P $m)} | sed "s/^,//;s/,$//" ;;
+    octane) pgrep -d, -f "artisan octane:start|laravel-php/frankenphp" ;;
+    go) pgrep -d, -f "laravel-go/app$" ;;
+    rust) pgrep -d, -f "target/release/chirper-laravel-rust" ;;
+  esac
+}
+
+waitup() { for i in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' --resolve bench-vps:$1:127.0.0.1 http://bench-vps:$1/api/v1/chirps)" = 200 ] && return; sleep 0.5; done; echo "WARNING: :$1 not responding"; }
+cur() { for a in fpm octane go rust; do [ -n "$(pids $a)" ] && echo $a; done; }
+run() { systemd-run -q --unit=bench-app --slice=bench.slice -p WorkingDirectory=$1 $ENVS -p StandardOutput=file:/tmp/bench-$2.log -p StandardError=file:/tmp/bench-$2.log "${@:3}"; }
+
+case ${1:-} in
+  fpm)
+    stop_all; edge
+    systemctl start php8.5-fpm
+    systemd-run -q --unit=bench-fpm-nginx --slice=bench.slice -p Type=forking -p PIDFile=$B/nginx/fpm.pid nginx -c $B/nginx/fpm.conf
+    waitup 8081; echo "fpm on :8081" ;;
+  octane)
+    stop_all; edge
+    run $L/laravel-php octane php artisan octane:start --server=frankenphp --host=127.0.0.1 --port=18082 --workers=4 --no-interaction
+    waitup 8082; echo "octane on :8082" ;;
+  go)
+    stop_all; edge
+    run $L/laravel-go go $L/laravel-go/app
+    waitup 8083; echo "go on :8083" ;;
+  rust)
+    stop_all; edge
+    run $L/laravel-rust rust $L/laravel-rust/target/release/chirper-laravel-rust serve
+    waitup 8084; echo "rust on :8084" ;;
+  restart-edge) systemctl stop bench-edge 2>/dev/null; edge; echo "edge restarted" ;;
+  stop) stop_all; systemctl stop bench-edge 2>/dev/null; echo stopped ;;
+  status) a=$(cur); echo "running: ${a:-none}" ;;
+  mem) # total memory (RSS, MB) of every process of the running app, every N seconds
+    a=$(cur); [ -z "$a" ] && { echo "nothing running"; exit 1; }
+    echo "app=$a"
+    while true; do
+      p=$(pids $a)
+      [ -z "$p" ] && { echo "$(date +%T) DEAD"; sleep 1; continue; }
+      ps -o rss= -p $p | awk -v t=$(date +%T) '{s+=$1} END {printf "%s  %.1f MB\n", t, s/1024}'
+      sleep ${2:-1}
+    done ;;
+  memnow)
+    a=$(cur); p=$([ -n "$a" ] && pids $a)
+    [ -z "$p" ] && { echo DEAD; exit; }
+    ps -o rss= -p $p | awk '{s+=$1} END {printf "%.1f\n", s/1024}' ;;
+  sample-start) # sample-start <name>: idle memory now, then app memory + CPU every second
+    D=$B/results/${2:?name}; mkdir -p $D
+    sleep 10; echo "idle_mem_mb=$(bench memnow)" > $D/idle.txt
+    systemctl stop bench-sampler 2>/dev/null; systemctl reset-failed bench-sampler 2>/dev/null
+    systemd-run -q --unit=bench-sampler bash -c '
+      cpu() { awk "/usage_usec/ {print \$2}" /sys/fs/cgroup/$1/cpu.stat; }
+      pa=$(cpu bench.slice); pl=$(cpu benchload.slice)
+      echo "time,app_mem_mb,app_cpu_pct,vps_side_cpu_pct" > '$D'/resources.csv
+      while sleep 1; do
+        a=$(cpu bench.slice); l=$(cpu benchload.slice)
+        echo "$(date -u +%H:%M:%S),$(bench memnow),$(( (a-pa)/10000 )),$(( (l-pl)/10000 ))" >> '$D'/resources.csv
+        pa=$a; pl=$l
+      done'
+    echo "sampling into $D" ;;
+  sample-stop) systemctl stop bench-sampler 2>/dev/null; echo "sampler stopped" ;;
+  *) echo "usage: bench fpm|octane|go|rust|stop|status|mem [sec]|memnow|sample-start <name>|sample-stop" ;;
+esac
